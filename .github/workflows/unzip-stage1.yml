@@ -1,0 +1,24 @@
+name: unzip-stage1
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  unzip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unzip source to repository root
+        run: |
+          set -eux
+          unzip -o zai-lishui-ios-native-stage1.zip
+          test -d zai-lishui-ios-native
+          rm -rf zai-lishui-ios-native/.git __MACOSX zai-lishui-ios-native/__MACOSX
+          cp -a zai-lishui-ios-native/. .
+          rm -rf zai-lishui-ios-native zai-lishui-ios-native-stage1.zip .github/workflows/unzip-stage1.yml
+          ls -la
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git status --short
+          git commit -m "Upload extracted iOS native source"
+          git push
