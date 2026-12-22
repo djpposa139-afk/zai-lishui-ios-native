@@ -10,6 +10,7 @@ jobs:
       - name: Extract 1.0.82 overwrite
         run: |
           set -eux
+          cp .github/workflows/build-ios-native.yml /tmp/build-ios-native.yml
           rm -rf /tmp/src
           mkdir -p /tmp/src
           unzip -o zai-lishui-ios-native-1.0.82-source.zip -d /tmp/src
@@ -24,43 +25,9 @@ jobs:
           cp -a "$SRC"/. .
           rm -rf __MACOSX zai-lishui-ios-native-stage1.zip zai-lishui-ios-native-1.0.82-source.zip .github/workflows/unzip-stage1.yml
           mkdir -p .github/workflows
-          cat <<'EOF' | sed 's/^          //' > .github/workflows/build-ios-native.yml
-          name: build-ios-native
-          on: workflow_dispatch
-          permissions:
-            contents: read
-          jobs:
-            build:
-              runs-on: macos-15-intel
-              steps:
-                - uses: actions/checkout@v4
-                - name: Build unsigned IPA
-                  run: |
-                    set -eux
-                    ls -la
-                    PROJECT=$(find . -maxdepth 4 -name "*.xcodeproj" | head -n 1)
-                    echo "PROJECT=$PROJECT"
-                    test -n "$PROJECT"
-                    xcodebuild -list -project "$PROJECT"
-                    rm -rf build Payload ZaiLishui-unsigned.ipa
-                    xcodebuild -project "$PROJECT" -scheme ZaiLishui -configuration Release -sdk iphoneos -destination "generic/platform=iOS" -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
-                    APP=$(find build -name "*.app" -type d | head -n 1)
-                    echo "APP=$APP"
-                    test -n "$APP"
-                    mkdir -p Payload
-                    cp -R "$APP" Payload/
-                    ls Payload/*.app
-                    /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Payload/*.app/Info.plist || true
-                    zip -r ZaiLishui-unsigned.ipa Payload
-                    ls -lh ZaiLishui-unsigned.ipa
-                - uses: actions/upload-artifact@v4
-                  with:
-                    name: ZaiLishui-unsigned-ipa
-                    path: ZaiLishui-unsigned.ipa
-                    if-no-files-found: error
-          EOF
-          cat .github/workflows/build-ios-native.yml
+          cp /tmp/build-ios-native.yml .github/workflows/build-ios-native.yml
           ls -la
+          find . -maxdepth 3 -name "*.xcodeproj" -print
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
