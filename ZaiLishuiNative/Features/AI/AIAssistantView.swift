@@ -1,7 +1,9 @@
 import SwiftUI
 
-/// AI在溧水：与安卓一致的微信式气泡（AI白底黑字、我绿底黑字）、新建聊天、
-/// 每天免费1000次（服务端计数并回 free_left/balance，如实显示）。
+/// AI在溧水：与安卓 1.0.88 一致——微信式气泡（AI白底黑字、我绿底黑字）、
+/// 新建聊天、流式逐字进气泡、进页预热；顶部只显示「我的积分」，
+/// 不显示今日免费剩余/超出扣积分提示，无黑底白字悬浮弹窗；
+/// AI 头像为方形的在溧水 logo。
 struct AIAssistantView: View {
     @EnvironmentObject private var session: SessionStore
     @State private var messages: [ChatMessage] = [
@@ -9,18 +11,39 @@ struct AIAssistantView: View {
     ]
     @State private var draft: String = ""
     @State private var isSending: Bool = false
-    @State private var freeLeft: Int?
     @State private var balance: Int?
 
     var body: some View {
         VStack(spacing: 0) {
+            // 顶部只留积分（与安卓 1.0.88 一致）
+            HStack(spacing: 8) {
+                Image("Logo")
+                    .resizable().scaledToFill()
+                    .frame(width: 36, height: 36)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                Text("AI在溧水").font(.headline)
+                Spacer()
+                Text(balance.map { "我的积分 \($0)" } ?? "我的积分 —")
+                    .font(.subheadline)
+                    .foregroundColor(ZLSTheme.textSecondary)
+            }
+            .padding(.horizontal).padding(.vertical, 8)
+            .background(Color.white)
+
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing: 10) {
                         ForEach(messages) { m in
-                            HStack {
-                                if m.isMine { Spacer(minLength: 48) }
-                                Text(m.text)
+                            HStack(alignment: .top, spacing: 8) {
+                                if m.isMine {
+                                    Spacer(minLength: 48)
+                                } else {
+                                    Image("Logo")
+                                        .resizable().scaledToFill()
+                                        .frame(width: 30, height: 30)
+                                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                                }
+                                Text(m.text.isEmpty ? "正在想…" : m.text)
                                     .padding(.horizontal, 12).padding(.vertical, 9)
                                     .background(m.isMine ? Color(red: 0.58, green: 0.93, blue: 0.41) : Color.white)
                                     .foregroundColor(.black)
@@ -28,20 +51,13 @@ struct AIAssistantView: View {
                                 if !m.isMine { Spacer(minLength: 48) }
                             }.id(m.id)
                         }
-                        if isSending {
-                            HStack { ProgressView(); Text("正在想…")
-                                .font(.footnote).foregroundColor(ZLSTheme.textSecondary); Spacer() }
-                        }
                     }.padding()
                 }
                 .background(Color(red: 0.93, green: 0.93, blue: 0.93))
-                .onChange(of: messages.count) { _ in
-                    if let last = messages.last { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } }
+                .onChange(of: messages) { _ in
+                    if let last = messages.last { proxy.scrollTo(last.id, anchor: .bottom) }
                 }
             }
-
-            Text(freeText).font(.caption)
-                .foregroundColor(ZLSTheme.textSecondary).padding(.vertical, 4)
 
             HStack(spacing: 8) {
                 TextField(session.isGuest ? "登录后就能和AI聊天" : "问点什么…", text: $draft)
@@ -59,15 +75,10 @@ struct AIAssistantView: View {
                     .accessibilityLabel("新建聊天")
             }
         }
-        .task { await loadPoints() }
-    }
-
-    private var freeText: String {
-        if session.isGuest { return "每天免费\(AppConfig.aiFreePerDay)次，登录后使用" }
-        if let f = freeLeft {
-            return "今日免费还剩 \(f) 次" + (balance.map { " · 我的积分 \($0)" } ?? "")
+        .task {
+            await APIClient.aiPing()
+            await loadPoints()
         }
-        return "每天免费\(AppConfig.aiFreePerDay)次，超出每次扣1积分"
     }
 
     private func newChat() {
@@ -77,7 +88,7 @@ struct AIAssistantView: View {
     private func loadPoints() async {
         guard !session.isGuest else { return }
         if let p = try? await APIClient.myPoints() {
-            balance = p.balance; freeLeft = p.freeLeft
+            balance = p.balance
         }
     }
 
@@ -87,17 +98,31 @@ struct AIAssistantView: View {
         messages.append(ChatMessage(text: text, isMine: true))
         draft = ""; isSending = true
         defer { isSending = false }
-        let history: [[String: String]] = messages.suffix(12).map {
+        // 历史只带最近 6 条（与安卓一致，首字更快）
+        let history: [[String: String]] = messages.suffix(6).map {
             ["role": $0.isMine ? "user" : "assistant", "content": $0.text]
         }
+        // 先放一个空气泡，流式逐字往里填（同安卓/Muse，不在底部黑条显示）
+        let bubble = ChatMessage(text: "", isMine: false)
+        messages.append(bubble)
         do {
-            let r = try await APIClient.aiChat(messages: history)
-            messages.append(ChatMessage(text: r.reply, isMine: false))
-            if let f = r.freeLeft { freeLeft = f }
-            if let b = r.balance { balance = b }
+            let reply = try await APIClient.aiChatStream(
+                messages: history,
+                onDelta: { partial in
+                    if let i = messages.firstIndex(where: { $0.id == bubble.id }) {
+                        messages[i].text = partial
+                    }
+                },
+                onBalance: { b in balance = b })
+            if let i = messages.firstIndex(where: { $0.id == bubble.id }) {
+                messages[i].text = reply
+            }
+            await loadPoints()
         } catch {
             let msg = (error as? LocalizedError)?.errorDescription ?? "AI暂时没连上，请稍后再试"
-            messages.append(ChatMessage(text: "\(msg)（不扣积分）", isMine: false))
+            if let i = messages.firstIndex(where: { $0.id == bubble.id }) {
+                messages[i].text = "\(msg)（不扣积分）"
+            }
         }
     }
 }

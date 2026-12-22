@@ -123,6 +123,99 @@ enum APIClient {
                         balance: (points?["balance"] as? NSNumber)?.intValue)
     }
 
+    // MARK: AI 预热（进 AI 页 ping 网关防冷启，不扣分；失败静默，与安卓 1.0.87+ 一致）
+    static func aiPing() async {
+        var req = URLRequest(url: AppConfig.apiBaseURL.appendingPathComponent("api/ai/ping"),
+                             timeoutInterval: 10)
+        req.httpMethod = "GET"
+        _ = try? await URLSession.shared.data(for: req)
+    }
+
+    // MARK: AI 流式聊天（stream:true 逐字进气泡；旧服务端回 JSON 时自动兼容）
+    static func aiChatStream(messages: [[String: String]],
+                             onDelta: @escaping @MainActor (String) -> Void,
+                             onBalance: @escaping @MainActor (Int) -> Void) async throws -> String {
+        guard let token = TokenStore.accessToken() else {
+            throw APIError.message("请先登录再和AI聊天")
+        }
+        var req = URLRequest(url: AppConfig.apiBaseURL.appendingPathComponent("api/ai/chat"),
+                             timeoutInterval: 60)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.httpBody = try JSONSerialization.data(
+            withJSONObject: ["messages": messages, "stream": true])
+        let bytes: URLSession.AsyncBytes
+        let resp: URLResponse
+        do { (bytes, resp) = try await URLSession.shared.bytes(for: req) }
+        catch { throw APIError.message("网络连接失败，请检查网络后重试") }
+        let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        let ctype = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type") ?? ""
+        var full = ""
+        var raw = ""
+        for try await line in bytes.lines {
+            raw += line + "\n"
+            let t = line.trimmingCharacters(in: .whitespaces)
+            guard t.hasPrefix("data:") else { continue }
+            let payload = String(t.dropFirst(5)).trimmingCharacters(in: .whitespaces)
+            if payload == "[DONE]" || payload.isEmpty { continue }
+            guard let d = payload.data(using: .utf8),
+                  let obj = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
+            else { continue }
+            if let pts = obj["zls_points"] as? [String: Any],
+               let b = (pts["balance"] as? NSNumber)?.intValue {
+                await onBalance(b)
+            }
+            if let choices = obj["choices"] as? [[String: Any]], let first = choices.first {
+                let delta = (first["delta"] as? [String: Any])?["content"] as? String
+                let msg = (first["message"] as? [String: Any])?["content"] as? String
+                if let piece = delta ?? msg, !piece.isEmpty {
+                    full += piece
+                    await onDelta(full)
+                }
+            }
+        }
+        if !full.isEmpty { return full }
+        // 非流式兼容：旧服务端忽略 stream、整段回 JSON {reply, points}
+        if let d = raw.data(using: .utf8),
+           let obj = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] {
+            if let pts = obj["points"] as? [String: Any],
+               let b = (pts["balance"] as? NSNumber)?.intValue {
+                await onBalance(b)
+            }
+            if let reply = obj["reply"] as? String, !reply.isEmpty {
+                await onDelta(reply)
+                return reply
+            }
+            if !(200..<300).contains(status) || ctype.contains("json") {
+                throw APIError.message(extractMessage(obj) ?? "AI暂时没回复，请稍后再试，不扣积分")
+            }
+        }
+        throw APIError.message("AI暂时没回复，请稍后再试，不扣积分")
+    }
+
+    // MARK: 商家拼团公开列表（买家端，与安卓一致；无商家后台入口）
+    static func fetchPublicGroups() async throws -> [MerchantGroup] {
+        let json = try await request(
+            AppConfig.apiBaseURL.appendingPathComponent("api/groups/public"))
+        guard let d = json as? [String: Any],
+              let rows = d["groups"] as? [[String: Any]] else { return [] }
+        return rows.compactMap { r in
+            guard let id = r["id"] as? String ?? (r["id"] as? NSNumber).map({ "\($0.intValue)" })
+            else { return nil }
+            return MerchantGroup(
+                id: id,
+                shopName: (r["shop_name"] as? String) ?? "商家",
+                title: (r["title"] as? String) ?? (r["dish"] as? String) ?? "拼团",
+                dish: r["dish"] as? String,
+                price: (r["price"] as? NSNumber)?.doubleValue ?? 0,
+                singlePrice: (r["single_price"] as? NSNumber)?.doubleValue,
+                targetPeople: (r["target_people"] as? NSNumber)?.intValue ?? 0,
+                joined: (r["joined"] as? NSNumber)?.intValue ?? 0,
+                pickup: r["pickup"] as? String)
+        }
+    }
+
     static func myPoints() async throws -> (balance: Int, invited: Int, freeLeft: Int?) {
         guard let token = TokenStore.accessToken() else { throw APIError.message("请先登录") }
         let json = try await request(AppConfig.apiBaseURL.appendingPathComponent("api/points/me"),

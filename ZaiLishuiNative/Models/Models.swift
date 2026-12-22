@@ -57,3 +57,17 @@ enum PlaceholderData {
         ToolItem(id: "translate", name: "翻译", systemImage: "character.bubble.fill")
     ]
 }
+
+/// 商家拼团（买家公开接口 /api/groups/public，与安卓 1.0.88 一致；
+/// 服务端不下发底价和商家手机号）。
+struct MerchantGroup: Identifiable, Equatable {
+    let id: String
+    var shopName: String
+    var title: String
+    var dish: String?
+    var price: Double
+    var singlePrice: Double?
+    var targetPeople: Int
+    var joined: Int
+    var pickup: String?
+}
