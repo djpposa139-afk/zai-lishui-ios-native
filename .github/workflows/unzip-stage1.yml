@@ -1,4 +1,4 @@
-name: unzip-stage1
+name: unzip-source-1.0.82
 on: workflow_dispatch
 permissions:
   contents: write
@@ -7,18 +7,63 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Unzip source to repository root
+      - name: Extract 1.0.82 overwrite
         run: |
           set -eux
-          unzip -o zai-lishui-ios-native-stage1.zip
-          test -d zai-lishui-ios-native
-          rm -rf zai-lishui-ios-native/.git __MACOSX zai-lishui-ios-native/__MACOSX
-          cp -a zai-lishui-ios-native/. .
-          rm -rf zai-lishui-ios-native zai-lishui-ios-native-stage1.zip .github/workflows/unzip-stage1.yml
+          rm -rf /tmp/src
+          mkdir -p /tmp/src
+          unzip -o zai-lishui-ios-native-1.0.82-source.zip -d /tmp/src
+          rm -rf /tmp/src/__MACOSX
+          find /tmp/src -name .DS_Store -delete
+          find /tmp/src -maxdepth 3 -print | head -n 200
+          COUNT=$(find /tmp/src -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')
+          FIRST=$(find /tmp/src -mindepth 1 -maxdepth 1 | head -n 1)
+          if [ "$COUNT" -eq 1 ] && [ -d "$FIRST" ]; then SRC="$FIRST"; else SRC=/tmp/src; fi
+          echo "SRC=$SRC"
+          rm -rf "$SRC/.git" "$SRC/__MACOSX"
+          cp -a "$SRC"/. .
+          rm -rf __MACOSX zai-lishui-ios-native-stage1.zip zai-lishui-ios-native-1.0.82-source.zip .github/workflows/unzip-stage1.yml
+          mkdir -p .github/workflows
+          cat <<'EOF' | sed 's/^          //' > .github/workflows/build-ios-native.yml
+          name: build-ios-native
+          on: workflow_dispatch
+          permissions:
+            contents: read
+          jobs:
+            build:
+              runs-on: macos-15-intel
+              steps:
+                - uses: actions/checkout@v4
+                - name: Build unsigned IPA
+                  run: |
+                    set -eux
+                    ls -la
+                    PROJECT=$(find . -maxdepth 4 -name "*.xcodeproj" | head -n 1)
+                    echo "PROJECT=$PROJECT"
+                    test -n "$PROJECT"
+                    xcodebuild -list -project "$PROJECT"
+                    rm -rf build Payload ZaiLishui-unsigned.ipa
+                    xcodebuild -project "$PROJECT" -scheme ZaiLishui -configuration Release -sdk iphoneos -destination "generic/platform=iOS" -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+                    APP=$(find build -name "*.app" -type d | head -n 1)
+                    echo "APP=$APP"
+                    test -n "$APP"
+                    mkdir -p Payload
+                    cp -R "$APP" Payload/
+                    ls Payload/*.app
+                    /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Payload/*.app/Info.plist || true
+                    zip -r ZaiLishui-unsigned.ipa Payload
+                    ls -lh ZaiLishui-unsigned.ipa
+                - uses: actions/upload-artifact@v4
+                  with:
+                    name: ZaiLishui-unsigned-ipa
+                    path: ZaiLishui-unsigned.ipa
+                    if-no-files-found: error
+          EOF
+          cat .github/workflows/build-ios-native.yml
           ls -la
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           git status --short
-          git commit -m "Upload extracted iOS native source"
+          git commit -m "Extract iOS native 1.0.82 source overwrite"
           git push
