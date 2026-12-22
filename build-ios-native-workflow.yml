@@ -1,0 +1,38 @@
+name: Build iOS Native IPA (unsigned)
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare source
+        run: |
+          set -eux
+          if [ -f zai-lishui-ios-native-stage1.zip ]; then
+            unzip -o zai-lishui-ios-native-stage1.zip
+            cp -a zai-lishui-ios-native/. .
+            rm -rf zai-lishui-ios-native
+          fi
+          ls -la
+          test -d ZaiLishuiNative.xcodeproj
+      - name: Build device unsigned
+        run: |
+          set -o pipefail
+          xcodebuild -version
+          xcodebuild -project ZaiLishuiNative.xcodeproj -scheme ZaiLishuiNative -sdk iphoneos -destination "generic/platform=iOS" -configuration Release -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+      - name: Package IPA
+        run: |
+          set -eux
+          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
+          test -n "$APP"
+          rm -rf Payload zai-lishui-native-unsigned.ipa
+          mkdir Payload
+          cp -a "$APP" Payload/
+          zip -r zai-lishui-native-unsigned.ipa Payload
+          ls -lh zai-lishui-native-unsigned.ipa
+          shasum -a 256 zai-lishui-native-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zai-lishui-native-unsigned-ipa
+          path: zai-lishui-native-unsigned.ipa
