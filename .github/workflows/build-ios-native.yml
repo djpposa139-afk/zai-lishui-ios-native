@@ -16,6 +16,41 @@ jobs:
           fi
           ls -la
           test -d ZaiLishuiNative.xcodeproj
+      - name: Patch project for iOS
+        run: |
+          set -eux
+          grep -E 'SDKROOT|SUPPORTED_PLATFORMS|DEPLOYMENT_TARGET|TARGETED_DEVICE_FAMILY|PRODUCT_BUNDLE_IDENTIFIER|INFOPLIST|GENERATE_INFOPLIST|SUPPORTS_|MACOSX|IPHONEOS' ZaiLishuiNative.xcodeproj/project.pbxproj || true
+          python3 - <<'PY'
+          import pathlib, re
+          p = pathlib.Path('ZaiLishuiNative.xcodeproj/project.pbxproj')
+          s = p.read_text()
+          settings = {
+              'SDKROOT': 'iphoneos',
+              'SUPPORTED_PLATFORMS': '"iphoneos iphonesimulator"',
+              'TARGETED_DEVICE_FAMILY': '"1,2"',
+              'IPHONEOS_DEPLOYMENT_TARGET': '16.0',
+              'PRODUCT_BUNDLE_IDENTIFIER': 'org.dpdns.zailishui.app',
+              'CODE_SIGN_STYLE': 'Manual',
+              'SUPPORTS_MACCATALYST': 'NO',
+              'SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD': 'NO',
+              'GENERATE_INFOPLIST_FILE': 'YES',
+              'INFOPLIST_KEY_UIApplicationSceneManifest_Generation': 'YES',
+              'INFOPLIST_KEY_UILaunchStoryboard_Generation': 'YES',
+              'INFOPLIST_KEY_UISupportedInterfaceOrientations': '"UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"',
+              'INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad': '"UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"',
+          }
+          for k, v in settings.items():
+              pat = re.compile(r'(?m)^(\s*)' + re.escape(k) + r'(\[[^\]]*\])? = [^;]*;')
+              if pat.search(s):
+                  s = pat.sub(lambda m: f"{m.group(1)}{k} = {v};", s)
+              else:
+                  s = s.replace('buildSettings = {', 'buildSettings = {\n\t\t\t\t' + k + ' = ' + v + ';')
+          s = re.sub(r'(?m)^\s*MACOSX_DEPLOYMENT_TARGET(\[[^\]]*\])? = [^;]*;\n', '', s)
+          p.write_text(s)
+          print('patched')
+          PY
+          grep -E 'SDKROOT|SUPPORTED_PLATFORMS|DEPLOYMENT_TARGET|TARGETED_DEVICE_FAMILY|PRODUCT_BUNDLE_IDENTIFIER|INFOPLIST|GENERATE_INFOPLIST|SUPPORTS_' ZaiLishuiNative.xcodeproj/project.pbxproj || true
+          xcodebuild -project ZaiLishuiNative.xcodeproj -scheme ZaiLishuiNative -showdestinations || true
       - name: Build device unsigned
         run: |
           set -o pipefail
